@@ -114,7 +114,6 @@
   }
 
   function bloqueado(texto = '') {
-    if (DATA) localStorage.removeItem(`${ODDS_KEY}:${DATA.datosHasta ?? 'unknown'}`);
     CLAVE = null;
     DATA = null;
     partidoAbierto = null;
