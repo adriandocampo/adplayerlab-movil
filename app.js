@@ -71,9 +71,26 @@
   let tab = 'recomendadas';
   let modo = 'simples';
   let legs = 3;
+  let comp = 'laliga';
+  let familia = '1x2';
+  let minProb = 0;
+  let jugadorSort = 'p_gol';
+  let partidoAbierto = null;
+  let manual = {};
   const LS_KEY = 'pl_k';
   const SS_KEY = 'pl_k';
+  const ODDS_KEY = 'pl_odds';
   let toastTimer = null;
+
+  const COMP_LABEL = {
+    laliga: 'LaLiga', segunda: 'Hypermotion', 'primera-rfef': '1ª RFEF',
+    premier: 'Premier', bundesliga: 'Bundesliga', 'serie-a': 'Serie A',
+  };
+  const FAMILIAS = [
+    ['1x2', '1X2'], ['dc', 'Doble oportunidad'], ['goles', 'Goles'],
+    ['goles_eq', 'Goles/equipo'], ['btts', 'Ambos marcan'], ['dnb', 'DNB'],
+    ['corners', 'Córners'], ['tarjetas', 'Tarjetas'], ['ht', 'Descanso'], ['ah', 'Hándicap'],
+  ];
 
   function toast(texto) {
     const el = $('#toast');
@@ -110,6 +127,8 @@
     const datos = await descifrar(clave, blob);
     CLAVE = clave;
     DATA = datos;
+    try { manual = { ...(DATA.cuotasManual ?? {}), ...JSON.parse(localStorage.getItem(ODDS_KEY) || '{}') }; }
+    catch { manual = { ...(DATA.cuotasManual ?? {}) }; }
     const raw = bufToB64(await crypto.subtle.exportKey('raw', clave));
     sessionStorage.setItem(SS_KEY, raw);
     if (guardarEn === 'local') localStorage.setItem(LS_KEY, raw);
@@ -256,6 +275,115 @@
     return html;
   }
 
+  function claveCuota(p, sel, fam) {
+    return `${p.comp}|${p.date ?? ''}|${p.home}|${p.away}|${fam}|${sel}`;
+  }
+
+  function cuotaMercado(p, sel, fam) {
+    const key = claveCuota(p, sel, fam);
+    if (manual[key]) return Number(manual[key]);
+    const m = p.market ?? {};
+    if (fam === '1x2') return m['1X2']?.[sel] ?? null;
+    if (fam === 'dc') return m.DC?.[sel] ?? null;
+    if (fam === 'dnb') return m.DNB?.[sel] ?? null;
+    if (fam === 'btts') return m.BTTS?.[sel === 'Sí' ? 'Yes' : 'No'] ?? null;
+    if (fam === 'goles') {
+      const under = sel.startsWith('-');
+      return m.OU?.[sel.slice(1)]?.[under ? 'Under' : 'Over'] ?? null;
+    }
+    if (fam === 'corners') {
+      const under = sel.startsWith('-');
+      return m.Corners?.[sel.slice(1)]?.[under ? 'Under' : 'Over'] ?? null;
+    }
+    if (fam === 'ht') return m.HT?.[sel] ?? null;
+    if (fam === 'tarjetas') {
+      const under = sel.startsWith('-');
+      return m.Cards?.[sel.slice(1)]?.[under ? 'Under' : 'Over'] ?? null;
+    }
+    if (fam === 'goles_eq') {
+      const under = sel.includes('-');
+      const src = sel[0] === 'L' ? m.OU_home : m.OU_away;
+      return src?.[sel.slice(2)]?.[under ? 'Under' : 'Over'] ?? null;
+    }
+    return null;
+  }
+
+  function pickFor(p, fam) {
+    const m = p.markets ?? {};
+    const cand = [];
+    if (fam === '1x2') cand.push(['1', m['1']], ['X', m.X], ['2', m['2']]);
+    if (fam === 'dc') cand.push(['1X', m['1X']], ['12', m['12']], ['X2', m.X2]);
+    if (fam === 'btts') cand.push(['Sí', m.btts], ['No', 1 - m.btts]);
+    if (fam === 'dnb') cand.push(['1', m.dnb1], ['2', 1 - m.dnb1]);
+    if (fam === 'goles') Object.entries(m.over ?? {}).forEach(([ln, v]) => cand.push([`+${ln}`, v], [`-${ln}`, 1 - v]));
+    if (fam === 'corners') Object.entries(p.corners?.lines ?? {}).forEach(([ln, v]) => cand.push([`+${ln}`, v.over], [`-${ln}`, v.under]));
+    if (fam === 'ht' && m.ht) cand.push(['1', m.ht['1']], ['X', m.ht.X], ['2', m.ht['2']]);
+    const valid = cand.filter((x) => Number.isFinite(Number(x[1])));
+    if (!valid.length) return null;
+    const best = valid.reduce((a, b) => Number(b[1]) > Number(a[1]) ? b : a);
+    return { sel: best[0], prob: Number(best[1]) };
+  }
+
+  function renderPartidos() {
+    const matches = (DATA.matches ?? []).filter((p) => p.comp === comp);
+    const families = FAMILIAS.map(([k, label]) => `<button class="filter-chip ${familia === k ? 'activo' : ''}" data-fam="${k}">${label}</button>`).join('');
+    let html = `<div class="filters"><div class="filter-row">${Object.entries(COMP_LABEL).map(([k, v]) => `<button class="filter-chip ${comp === k ? 'activo' : ''}" data-comp="${k}">${v}</button>`).join('')}</div>
+      <div class="filter-row">${families}<label class="prob-filter">prob ≥ <input id="mobileMinProb" type="number" min="0" max="90" step="5" value="${minProb}">%</label></div></div>`;
+    html += `<p class="nota">Toca un partido para abrir todos sus mercados, comparar cuotas y ver los parámetros del modelo.</p>`;
+    if (!matches.length) return html + `<div class="vacio">No hay partidos de esta competición.</div>`;
+    for (const p of matches) {
+      const pick = pickFor(p, familia);
+      if (!pick || pick.prob * 100 < minProb) continue;
+      const q = cuotaMercado(p, pick.sel, familia);
+      html += `<article class="match-card" data-match-index="${DATA.matches.indexOf(p)}">
+        <div class="match-card-top"><span class="liga">${esc(COMP_LABEL[p.comp] ?? p.comp)}</span><span class="date">${fechaDia(p.date)}</span></div>
+        <h3>${esc(p.home)} <i>vs</i> ${esc(p.away)}</h3>
+        <div class="pick-sel"><b>${esc(pick.sel)}</b><span>${FAMILIAS.find((x) => x[0] === familia)?.[1] ?? familia}</span></div>
+        ${statsHTML([['Prob.', pct(pick.prob)], ['Cuota', q ? num(q) : '—'], ['Justa', num(1 / pick.prob)], ['Valor', q ? signo(pick.prob * q - 1, 2) : '—']])}
+      </article>`;
+    }
+    return html;
+  }
+
+  function renderJugadores() {
+    const players = (DATA.propsJugadores ?? []).filter((p) => p.liga === comp).sort((a, b) => Number(b[jugadorSort] ?? 0) - Number(a[jugadorSort] ?? 0));
+    const cols = [['p_gol', 'P(gol)'], ['p_tiro_puerta', 'P(tiro)'], ['p_tarjeta', 'P(tarjeta)'], ['min_esp', 'Min/partido']];
+    return `<div class="filters"><div class="filter-row">${Object.entries(COMP_LABEL).map(([k, v]) => `<button class="filter-chip ${comp === k ? 'activo' : ''}" data-comp="${k}">${v}</button>`).join('')}</div>
+      <div class="filter-row">${cols.map(([k, v]) => `<button class="filter-chip ${jugadorSort === k ? 'activo' : ''}" data-sort="${k}">${v}</button>`).join('')}</div></div>
+      <p class="nota">Mercados de jugador publicados: probabilidad del modelo, cuota justa y minutos esperados. Ordena tocando una métrica.</p>
+      ${players.length ? `<div class="players-list">${players.slice(0, 100).map((p) => {
+        return `<article class="player-card"><div><b>${esc(p.name)}</b><small>${esc(p.team)}</small></div>
+          <div class="stats"><div><span>Min/partido</span><b>${num(p.min_esp, 0)}</b></div><div><span>P(gol)</span><b>${pct(p.p_gol)}</b></div><div><span>P(tiro)</span><b>${pct(p.p_tiro_puerta)}</b></div><div><span>P tarjeta</span><b>${pct(p.p_tarjeta)}</b></div></div></article>`;
+      }).join('')}</div>` : '<div class="vacio">No hay mercados de jugador publicados.</div>'}`;
+  }
+
+  function renderSheet(p) {
+    const m = p.markets ?? {};
+    const rows = [];
+    const add = (family, label, values) => Object.entries(values ?? {}).forEach(([k, v]) => rows.push([family, label ? `${label}${label === '+' ? '' : ' '}${k}` : k, v]));
+    add('1X2', '', { '1': m['1'], X: m.X, '2': m['2'] });
+    add('Doble oportunidad', '', { '1X': m['1X'], '12': m['12'], X2: m.X2 });
+    add('DNB', '', { '1': m.dnb1, '2': m.dnb1 == null ? null : 1 - m.dnb1 });
+    add('BTTS', '', { Sí: m.btts, No: m.btts == null ? null : 1 - m.btts });
+    add('Goles', '+', m.over);
+    Object.entries(m.OU_home ?? {}).forEach(([k, v]) => rows.push(['Goles local', `L+${k}`, v.Over]));
+    Object.entries(m.OU_away ?? {}).forEach(([k, v]) => rows.push(['Goles visitante', `V+${k}`, v.Over]));
+    add('Córners', '+', Object.fromEntries(Object.entries(p.corners?.lines ?? {}).map(([k, v]) => [k, v.over])));
+    add('Tarjetas', '+', Object.fromEntries(Object.entries(m.Cards ?? {}).map(([k, v]) => [k, v.Over])));
+    add('Descanso', '', m.ht);
+    const body = rows.filter((x) => x[2] != null).map(([fam, sel, prob]) => {
+      const familyKey = fam === 'Goles' ? 'goles' : fam === 'Goles local' ? 'goles_eq'
+        : fam === 'Goles visitante' ? 'goles_eq' : fam === 'Córners' ? 'corners'
+        : fam === 'Tarjetas' ? 'tarjetas' : fam === '1X2' ? '1x2'
+        : fam === 'Doble oportunidad' ? 'dc' : fam === 'DNB' ? 'dnb'
+        : fam === 'BTTS' ? 'btts' : fam === 'Descanso' ? 'ht' : '';
+      const q = cuotaMercado(p, sel, familyKey);
+      const key = claveCuota(p, sel, familyKey);
+      return `<div class="market-row"><span><b>${esc(fam)}</b><small>${esc(sel)}</small></span><b>${pct(prob)}</b><span>${q ? num(q) : `<input class="odds-input" data-odds="${esc(key)}" type="number" step=".01" min="1" placeholder="cuota">`}</span><span>${q ? signo(prob * q - 1, 2) : '—'}</span></div>`;
+    }).join('');
+    return `<div class="sheet-backdrop" id="sheet"><section class="sheet"><button class="sheet-close" id="closeSheet">cerrar ✕</button><div class="eyebrow">${esc(COMP_LABEL[p.comp] ?? p.comp)} · ${fechaCorta(p.date)}</div><h2>${esc(p.home)} <i>vs</i> ${esc(p.away)}</h2><p class="nota">Modelo λ ${(p.model?.lh ?? 0).toFixed(2)}–${(p.model?.la ?? 0).toFixed(2)} · ρ ${(p.model?.rho ?? 0).toFixed(2)} · toca una cuota para guardarla solo en este dispositivo.</p><div class="market-table">${body || '<div class="vacio">Sin mercados publicados.</div>'}</div></section></div>`;
+  }
+
   function pintar() {
     if (!DATA) return;
     const rec = DATA.recomendadas ?? {};
@@ -269,15 +397,23 @@
 
     $$('.tabs .tab').forEach((b) => b.classList.toggle('activo', b.dataset.tab === tab));
     $('#vistaRecomendadas').hidden = tab !== 'recomendadas';
+    $('#vistaPartidos').hidden = tab !== 'partidos';
+    $('#vistaJugadores').hidden = tab !== 'jugadores';
     $('#vistaApuestas').hidden = tab !== 'apuestas';
     $$('.seg [data-modo]').forEach((b) => b.classList.toggle('activo', b.dataset.modo === modo));
     $('.seg').hidden = tab !== 'recomendadas';
 
     if (tab === 'recomendadas') {
       $('#recContenido').innerHTML = modo === 'simples' ? renderSimples(rec) : renderCombinadas(rec);
+    } else if (tab === 'partidos') {
+      $('#partidosContenido').innerHTML = renderPartidos();
+    } else if (tab === 'jugadores') {
+      $('#jugadoresContenido').innerHTML = renderJugadores();
     } else {
       $('#vistaApuestas').innerHTML = renderApuestas(a);
     }
+    if (partidoAbierto) $('#sheetRoot').innerHTML = renderSheet(partidoAbierto);
+    else $('#sheetRoot').innerHTML = '';
 
     $('#pie').innerHTML = `<b>El modelo no bate la cuota de cierre</b> (log-loss 1,169 vs 1,153 del mercado en LaLiga y ROI de −15 % apostando al valor; −7,6 % con el filtro Kelly en 2.000 apuestas). No es una herramienta para ganar dinero: sirve para ver dónde el modelo discrepa del mercado.<br>Si falta token de Wyscout o el PC no ha publicado una actualización, los datos son los últimos descargados.<div class="firma">Panel privado · AD PlayerLab</div>`;
   }
@@ -348,6 +484,28 @@
       const b = e.target.closest('[data-legs]');
       if (!b) return;
       legs = Number(b.dataset.legs) || 3;
+      pintar();
+    });
+
+    document.addEventListener('click', (e) => {
+      const compBtn = e.target.closest('[data-comp]');
+      if (compBtn) { comp = compBtn.dataset.comp; pintar(); return; }
+      const famBtn = e.target.closest('[data-fam]');
+      if (famBtn) { familia = famBtn.dataset.fam; pintar(); return; }
+      const sortBtn = e.target.closest('[data-sort]');
+      if (sortBtn) { jugadorSort = sortBtn.dataset.sort; pintar(); return; }
+      const card = e.target.closest('[data-match-index]');
+      if (card) { partidoAbierto = DATA.matches[Number(card.dataset.matchIndex)] ?? null; pintar(); return; }
+      if (e.target.closest('#closeSheet') || e.target.id === 'sheet') { partidoAbierto = null; pintar(); }
+    });
+    document.addEventListener('change', (e) => {
+      if (e.target.id === 'mobileMinProb') { minProb = Number(e.target.value) || 0; pintar(); return; }
+      const input = e.target.closest('[data-odds]');
+      if (!input) return;
+      const value = Number(input.value);
+      if (!value || value < 1) delete manual[input.dataset.odds];
+      else manual[input.dataset.odds] = value;
+      localStorage.setItem(ODDS_KEY, JSON.stringify(manual));
       pintar();
     });
   }

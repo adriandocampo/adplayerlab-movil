@@ -60,12 +60,16 @@
         </div>
       </header>
       <nav class="tabs" aria-label="Secciones">
+        <button type="button" data-tab="partidos" class="tab">Partidos</button>
+        <button type="button" data-tab="jugadores" class="tab">Jugadores</button>
         <button type="button" data-tab="recomendadas" class="tab activo">Recomendadas <span id="badgeRec" class="badge"></span></button>
         <button type="button" data-tab="apuestas" class="tab">Mis apuestas <span id="badgeAp" class="badge"></span></button>
       </nav>
     </div>
 
     <div class="wrap">
+      <section id="vistaPartidos" hidden><div id="partidosContenido"></div></section>
+      <section id="vistaJugadores" hidden><div id="jugadoresContenido"></div></section>
       <section id="vistaRecomendadas">
         <div class="seg" role="tablist" aria-label="Tipo de apuesta">
           <button type="button" data-modo="simples" class="activo" role="tab">Simples <span id="badgeSimples" class="badge suave"></span></button>
@@ -80,6 +84,7 @@
     </div>
   </main>
 
+  <div id="sheetRoot"></div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="./app.js" defer></script>
 </body>
