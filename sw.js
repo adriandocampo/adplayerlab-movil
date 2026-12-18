@@ -1,4 +1,4 @@
-const CACHE = 'panel-movil-v1';
+const CACHE = 'panel-movil-v2';
 const SHELL = [
   './',
   './index.html',

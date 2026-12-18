@@ -116,6 +116,8 @@
   function bloqueado(texto = '') {
     CLAVE = null;
     DATA = null;
+    partidoAbierto = null;
+    tab = 'recomendadas';
     sessionStorage.removeItem(SS_KEY);
     localStorage.removeItem(LS_KEY);
     $('#pass').value = '';
@@ -300,15 +302,26 @@
       const under = sel.startsWith('-');
       return m.Cards?.[sel.slice(1)]?.[under ? 'Under' : 'Over'] ?? null;
     }
+    if (fam === 'faltas') {
+      const under = sel.startsWith('-');
+      return m.Fouls?.[sel.slice(1)]?.[under ? 'Under' : 'Over'] ?? null;
+    }
     if (fam === 'goles_eq') {
       const under = sel.includes('-');
       const src = sel[0] === 'L' ? m.OU_home : m.OU_away;
       return src?.[sel.slice(2)]?.[under ? 'Under' : 'Over'] ?? null;
     }
+    if (fam === 'ah') {
+      const i = sel.lastIndexOf(' ');
+      const team = sel.slice(0, i), line = Number(sel.slice(i + 1));
+      return (m.AH ?? []).find((x) => x.team === team && Number(x.line) === line)?.q ?? null;
+    }
     return null;
   }
 
   function pickFor(p, fam) {
+    const published = (p.mobilePicks ?? []).filter((x) => x.familia === fam);
+    if (published.length) return published.reduce((a, b) => Number(b.prob) > Number(a.prob) ? b : a);
     const m = p.markets ?? {};
     const cand = [];
     if (fam === '1x2') cand.push(['1', m['1']], ['X', m.X], ['2', m['2']]);
@@ -317,7 +330,13 @@
     if (fam === 'dnb') cand.push(['1', m.dnb1], ['2', 1 - m.dnb1]);
     if (fam === 'goles') Object.entries(m.over ?? {}).forEach(([ln, v]) => cand.push([`+${ln}`, v], [`-${ln}`, 1 - v]));
     if (fam === 'corners') Object.entries(p.corners?.lines ?? {}).forEach(([ln, v]) => cand.push([`+${ln}`, v.over], [`-${ln}`, v.under]));
+    if (fam === 'goles_eq') {
+      Object.entries(m.OU_home ?? {}).forEach(([ln, v]) => cand.push([`L+${ln}`, v.Over], [`L-${ln}`, v.Under]));
+      Object.entries(m.OU_away ?? {}).forEach(([ln, v]) => cand.push([`V+${ln}`, v.Over], [`V-${ln}`, v.Under]));
+    }
+    if (fam === 'tarjetas') Object.entries(m.Cards ?? {}).forEach(([ln, v]) => cand.push([`+${ln}`, v.Over], [`-${ln}`, v.Under]));
     if (fam === 'ht' && m.ht) cand.push(['1', m.ht['1']], ['X', m.ht.X], ['2', m.ht['2']]);
+    if (fam === 'ah') (m.AH ?? []).forEach((x) => cand.push([`${x.team} ${x.line}`, x.p]));
     const valid = cand.filter((x) => Number.isFinite(Number(x[1])));
     if (!valid.length) return null;
     const best = valid.reduce((a, b) => Number(b[1]) > Number(a[1]) ? b : a);
@@ -359,22 +378,21 @@
 
   function renderSheet(p) {
     const m = p.markets ?? {};
-    const rows = [];
+    const rows = (p.mobilePicks ?? []).map((x) => [x.familia, x.sel, x.prob]);
     const add = (family, label, values) => Object.entries(values ?? {}).forEach(([k, v]) => rows.push([family, label ? `${label}${label === '+' ? '' : ' '}${k}` : k, v]));
-    add('1X2', '', { '1': m['1'], X: m.X, '2': m['2'] });
-    add('Doble oportunidad', '', { '1X': m['1X'], '12': m['12'], X2: m.X2 });
+    if (!rows.length) {
+      add('1X2', '', { '1': m['1'], X: m.X, '2': m['2'] });
+      add('Doble oportunidad', '', { '1X': m['1X'], '12': m['12'], X2: m.X2 });
     add('DNB', '', { '1': m.dnb1, '2': m.dnb1 == null ? null : 1 - m.dnb1 });
-    add('BTTS', '', { Sí: m.btts, No: m.btts == null ? null : 1 - m.btts });
-    add('Goles', '+', m.over);
-    Object.entries(m.OU_home ?? {}).forEach(([k, v]) => rows.push(['Goles local', `L+${k}`, v.Over]));
-    Object.entries(m.OU_away ?? {}).forEach(([k, v]) => rows.push(['Goles visitante', `V+${k}`, v.Over]));
-    add('Córners', '+', Object.fromEntries(Object.entries(p.corners?.lines ?? {}).map(([k, v]) => [k, v.over])));
-    add('Tarjetas', '+', Object.fromEntries(Object.entries(m.Cards ?? {}).map(([k, v]) => [k, v.Over])));
+      add('BTTS', '', { Sí: m.btts, No: m.btts == null ? null : 1 - m.btts });
+      add('Goles', '+', m.over);
+    }
     add('Descanso', '', m.ht);
     const body = rows.filter((x) => x[2] != null).map(([fam, sel, prob]) => {
-      const familyKey = fam === 'Goles' ? 'goles' : fam === 'Goles local' ? 'goles_eq'
+      const familyKey = ['1x2', 'dc', 'dnb', 'btts', 'goles', 'goles_eq', 'corners', 'tarjetas', 'ht', 'ah'].includes(fam) ? fam
+        : fam === 'Goles' ? 'goles' : fam === 'Goles local' ? 'goles_eq'
         : fam === 'Goles visitante' ? 'goles_eq' : fam === 'Córners' ? 'corners'
-        : fam === 'Tarjetas' ? 'tarjetas' : fam === '1X2' ? '1x2'
+        : fam === 'Tarjetas' ? 'tarjetas' : fam === 'Faltas' ? 'faltas' : fam === 'Hándicap' ? 'ah' : fam === '1X2' ? '1x2'
         : fam === 'Doble oportunidad' ? 'dc' : fam === 'DNB' ? 'dnb'
         : fam === 'BTTS' ? 'btts' : fam === 'Descanso' ? 'ht' : '';
       const q = cuotaMercado(p, sel, familyKey);
