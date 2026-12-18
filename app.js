@@ -89,7 +89,7 @@
   const FAMILIAS = [
     ['1x2', '1X2'], ['dc', 'Doble oportunidad'], ['goles', 'Goles'],
     ['goles_eq', 'Goles/equipo'], ['btts', 'Ambos marcan'], ['dnb', 'DNB'],
-    ['corners', 'Córners'], ['tarjetas', 'Tarjetas'], ['ht', 'Descanso'], ['ah', 'Hándicap'],
+    ['corners', 'Córners'], ['tarjetas', 'Tarjetas'], ['faltas', 'Faltas'], ['ht', 'Descanso'], ['ah', 'Hándicap'],
   ];
 
   function toast(texto) {
@@ -114,10 +114,18 @@
   }
 
   function bloqueado(texto = '') {
+    if (DATA) localStorage.removeItem(`${ODDS_KEY}:${DATA.datosHasta ?? 'unknown'}`);
     CLAVE = null;
     DATA = null;
     partidoAbierto = null;
     tab = 'recomendadas';
+    comp = 'laliga';
+    familia = '1x2';
+    minProb = 0;
+    modo = 'simples';
+    legs = 3;
+    jugadorSort = 'p_gol';
+    manual = {};
     sessionStorage.removeItem(SS_KEY);
     localStorage.removeItem(LS_KEY);
     $('#pass').value = '';
@@ -129,7 +137,7 @@
     const datos = await descifrar(clave, blob);
     CLAVE = clave;
     DATA = datos;
-    try { manual = { ...(DATA.cuotasManual ?? {}), ...JSON.parse(localStorage.getItem(ODDS_KEY) || '{}') }; }
+    try { manual = { ...(DATA.cuotasManual ?? {}), ...JSON.parse(localStorage.getItem(`${ODDS_KEY}:${DATA.datosHasta ?? 'unknown'}`) || '{}') }; }
     catch { manual = { ...(DATA.cuotasManual ?? {}) }; }
     const raw = bufToB64(await crypto.subtle.exportKey('raw', clave));
     sessionStorage.setItem(SS_KEY, raw);
@@ -336,6 +344,7 @@
     }
     if (fam === 'tarjetas') Object.entries(m.Cards ?? {}).forEach(([ln, v]) => cand.push([`+${ln}`, v.Over], [`-${ln}`, v.Under]));
     if (fam === 'ht' && m.ht) cand.push(['1', m.ht['1']], ['X', m.ht.X], ['2', m.ht['2']]);
+    if (fam === 'faltas') Object.entries(m.Fouls ?? {}).forEach(([ln, v]) => cand.push([`+${ln}`, v.Over], [`-${ln}`, v.Under]));
     if (fam === 'ah') (m.AH ?? []).forEach((x) => cand.push([`${x.team} ${x.line}`, x.p]));
     const valid = cand.filter((x) => Number.isFinite(Number(x[1])));
     if (!valid.length) return null;
@@ -387,7 +396,7 @@
       add('BTTS', '', { Sí: m.btts, No: m.btts == null ? null : 1 - m.btts });
       add('Goles', '+', m.over);
     }
-    add('Descanso', '', m.ht);
+      if (!p.mobilePicks?.length) add('Descanso', '', m.ht);
     const body = rows.filter((x) => x[2] != null).map(([fam, sel, prob]) => {
       const familyKey = ['1x2', 'dc', 'dnb', 'btts', 'goles', 'goles_eq', 'corners', 'tarjetas', 'ht', 'ah'].includes(fam) ? fam
         : fam === 'Goles' ? 'goles' : fam === 'Goles local' ? 'goles_eq'
@@ -523,7 +532,7 @@
       const value = Number(input.value);
       if (!value || value < 1) delete manual[input.dataset.odds];
       else manual[input.dataset.odds] = value;
-      localStorage.setItem(ODDS_KEY, JSON.stringify(manual));
+      localStorage.setItem(`${ODDS_KEY}:${DATA.datosHasta ?? 'unknown'}`, JSON.stringify(manual));
       pintar();
     });
   }
