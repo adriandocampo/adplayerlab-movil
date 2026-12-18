@@ -355,23 +355,32 @@
   async function autoAbrir() {
     const guardada = sessionStorage.getItem(SS_KEY) || localStorage.getItem(LS_KEY);
     if (!guardada) return false;
+    let clave;
     try {
-      const clave = await importarClave(guardada);
-      await abrirConClave(clave);
-      return true;
+      clave = await importarClave(guardada);
     } catch {
       sessionStorage.removeItem(SS_KEY);
       localStorage.removeItem(LS_KEY);
       return false;
     }
+    try {
+      await abrirConClave(clave);
+      return true;
+    } catch (err) {
+      if (err && err.name === 'OperationError') {
+        sessionStorage.removeItem(SS_KEY);
+        localStorage.removeItem(LS_KEY);
+        return false;
+      }
+      // Red caída con clave recordada: no se borra la clave, solo se avisa.
+      mostrarGate('No se pudieron cargar los datos. Comprueba la conexión.');
+      return true;
+    }
   }
 
   async function iniciar() {
     iniciarEventos();
-    if (!(await autoAbrir())) {
-      // Si venía de "recordar", ya se limpió la clave caducada; mostrar puerta.
-      mostrarGate(sessionStorage.getItem(SS_KEY) ? '' : '');
-    }
+    if (!(await autoAbrir())) mostrarGate();
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar);
